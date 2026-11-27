@@ -1,11 +1,28 @@
-import datafetch as df
+import requests
 import tkinter as tk
-import json
 
-r = tk.Tk()
-r.title("Hydrogen Tool")
-r.geometry("800x600")
-text = tk.Text(r, wrap=tk.WORD)
-text.pack(expand=True, fill='both')
-text.insert("1.0", json.dumps(df.data, indent=4))
-r.mainloop()
+URL = "https://hydrogen.realisticbwr.org/api/public/servers"
+
+root = tk.Tk()
+root.title("Hydrogen Tool")
+root.geometry("800x600")
+
+text = tk.Text(root, wrap=tk.WORD)
+text.pack(expand=True, fill="both")
+
+def update_display():
+    text.delete("1.0", tk.END)
+    try:
+        data = requests.get(URL, timeout=10).json()
+        for server in data["data"]["servers"]:
+            state = server["state"] or {}
+            pps = state.get("Misc", {}).get("Total points/second")
+            pps_text = f"{pps:.2f}" if pps is not None else "N/A"
+            text.insert(tk.END, f"{server['jobId']}\n{pps_text}\n\n")
+    except Exception as e:
+        text.insert(tk.END, f"Error: {e}")
+
+    root.after(20000, update_display)  # run again in 20 seconds
+
+update_display()
+root.mainloop()
