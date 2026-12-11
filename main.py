@@ -1,6 +1,7 @@
 import time
 import tkinter as tk
 from tkinter import ttk
+import webbrowser
 import calculation as calc
 import datafetch as df
 
@@ -55,8 +56,10 @@ notebook = ttk.Notebook(root)
 notebook.pack(expand=True, fill="both", padx=8, pady=8)
 details_tab = tk.Frame(notebook, bg=window_bg)
 servers_tab = tk.Frame(notebook, bg=window_bg)
+account_tab = tk.Frame(notebook, bg=window_bg)
 notebook.add(details_tab, text="Details")
 notebook.add(servers_tab, text="Servers")
+notebook.add(account_tab, text="Roblox Account")
 
 search_frame = tk.Frame(details_tab, bg=window_bg)
 search_frame.pack(fill="x", padx=8, pady=8)
@@ -217,6 +220,15 @@ def display_field(output, name, value, indentation="", bold=False):
     prefix = f"{indentation}{name:<32}: "
     line_number = int(output.index("end-1c").split(".")[0])
     folded_name = name.casefold()
+    if (
+        folded_name in ("demand", "nextdemand")
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
+        if value == 0:
+            value = "Offsite/Maintenance"
+        elif value < 0:
+            value = "Unscheduled offsite"
     is_demand_countdown = (
         folded_name == "demand time left"
         or folded_name.endswith(" demand time left")
@@ -401,6 +413,7 @@ def display_overview(server):
             if current_demand
             and isinstance(current_demand[1], (int, float))
             and not isinstance(current_demand[1], bool)
+            and current_demand[1] > 0
             else None
         )
         ordered_fields.append(
@@ -421,6 +434,7 @@ def display_overview(server):
                 calc.calculate_power(next_demand_value)
                 if isinstance(next_demand_value, (int, float))
                 and not isinstance(next_demand_value, bool)
+                and next_demand_value > 0
                 else None
             )
             ordered_fields.append(
@@ -610,6 +624,101 @@ def update_countdowns():
     root.after(1000, update_countdowns)
 
 
+def update_linked_account_status():
+    account = df.load_linked_account()
+    if account.get("error"):
+        account_status_label.config(text=f"Account error: {account['error']}")
+        return
+    if not account:
+        account_status_label.config(text="No Roblox account linked.")
+        roblox_username_entry.delete(0, tk.END)
+        return
+
+    username = account.get("robloxUsername") or "Unknown"
+    display_name = account.get("robloxDisplayName") or username
+    roblox_id = account.get("robloxId") or "Unknown"
+    if not roblox_username_entry.get():
+        roblox_username_entry.insert(0, username)
+    account_status_label.config(
+        text=f"Linked: {display_name} (@{username}, Roblox ID {roblox_id})"
+    )
+
+
+def link_roblox_account():
+    username = roblox_username_entry.get()
+    account_status_label.config(text="Looking up Roblox account...")
+    root.update_idletasks()
+    account = df.resolve_roblox_username(username)
+    if account.get("error"):
+        account_status_label.config(text=f"Could not link account: {account['error']}")
+        return
+
+    result = df.save_linked_account(account)
+    if result.get("error"):
+        account_status_label.config(text=f"Could not save account: {result['error']}")
+        return
+    update_linked_account_status()
+    update_linked_presence()
+
+
+def unlink_roblox_account():
+    result = df.unlink_account()
+    if result.get("error"):
+        account_status_label.config(text=f"Could not unlink account: {result['error']}")
+        return
+    roblox_username_entry.delete(0, tk.END)
+    account_status_label.config(text="No Roblox account linked.")
+
+
+def update_linked_presence():
+    if not auto_detect_var.get():
+        root.after(15000, update_linked_presence)
+        return
+
+    account = df.load_linked_account()
+    if not account or account.get("error"):
+        root.after(15000, update_linked_presence)
+        return
+
+    roblox_id = account.get("robloxId")
+    presence = df.fetch_roblox_presence(roblox_id)
+    if presence.get("error"):
+        account_status_label.config(
+            text=f"Linked account, but presence failed: {presence['error']}"
+        )
+    else:
+        presence_type = presence.get("userPresenceType")
+        location = presence.get("lastLocation") or presence.get("location") or "Unknown"
+        job_id = presence.get("gameId")
+        username = account.get("robloxUsername") or "Roblox account"
+        if presence_type == 2 and job_id:
+            account_status_label.config(
+                text=f"Linked: @{username} - in a Roblox server\nCurrent Job ID: {job_id}\nLocation: {location}"
+            )
+            if auto_detect_var.get():
+                job_id_entry.delete(0, tk.END)
+                job_id_entry.insert(0, str(job_id))
+                update_display()
+        elif presence_type == 2:
+            account_status_label.config(
+                text=f"Linked: @{username} - in a Roblox experience\nLocation: {location}"
+            )
+        elif presence_type == 3:
+            account_status_label.config(
+                text=f"Linked: @{username} - in Roblox Studio"
+            )
+        elif presence_type == 1:
+            account_status_label.config(
+                text=f"Linked: @{username} - online, not currently in an experience"
+            )
+        else:
+            account_status_label.config(
+                text=f"Linked: @{username} - offline"
+            )
+
+    root.after(15000, update_linked_presence)
+
+
 tk.Button(
     servers_tab,
     text="View selected",
@@ -620,6 +729,84 @@ tk.Button(
     activeforeground=text_fg,
 ).pack(anchor="e", padx=12, pady=(4, 12))
 
+account_header = tk.Label(
+    account_tab,
+    text="Linked Roblox Account",
+    bg=window_bg,
+    fg=text_fg,
+    font=("Segoe UI", 14, "bold"),
+)
+account_header.pack(anchor="w", padx=12, pady=(12, 8))
+
+account_form = tk.Frame(account_tab, bg=window_bg)
+account_form.pack(fill="x", padx=12)
+tk.Label(
+    account_form,
+    text="Roblox username:",
+    bg=window_bg,
+    fg=text_fg,
+).pack(side="left")
+roblox_username_entry = tk.Entry(
+    account_form,
+    width=28,
+    bg=control_bg,
+    fg=text_fg,
+    insertbackground=text_fg,
+)
+roblox_username_entry.pack(side="left", padx=8)
+
+account_status_label = tk.Label(
+    account_tab,
+    text="No Roblox account linked.",
+    bg=window_bg,
+    fg=text_fg,
+    justify="left",
+    anchor="w",
+)
+account_status_label.pack(fill="x", padx=12, pady=12)
+
+account_actions = tk.Frame(account_tab, bg=window_bg)
+account_actions.pack(fill="x", padx=12)
+tk.Button(
+    account_actions,
+    text="Link account",
+    command=link_roblox_account,
+    bg=control_bg,
+    fg=text_fg,
+    activebackground="#26764a",
+    activeforeground=text_fg,
+).pack(side="left")
+tk.Button(
+    account_actions,
+    text="Open Hydrogen verification",
+    command=lambda: webbrowser.open("https://hydrogen.realisticbwr.org/verify"),
+    bg=control_bg,
+    fg=text_fg,
+    activebackground="#26764a",
+    activeforeground=text_fg,
+).pack(side="left", padx=8)
+tk.Button(
+    account_actions,
+    text="Unlink",
+    command=unlink_roblox_account,
+    bg=control_bg,
+    fg=text_fg,
+    activebackground="#26764a",
+    activeforeground=text_fg,
+).pack(side="left")
+
+auto_detect_var = tk.BooleanVar(value=True)
+tk.Checkbutton(
+    account_tab,
+    text="Automatically show my current Roblox server",
+    variable=auto_detect_var,
+    bg=window_bg,
+    fg=text_fg,
+    activebackground=window_bg,
+    activeforeground=text_fg,
+    selectcolor=control_bg,
+).pack(anchor="w", padx=12)
+
 server_list.bind("<Double-1>", view_selected_server)
 search_button.config(command=update_display)
 job_id_entry.bind(
@@ -627,6 +814,8 @@ job_id_entry.bind(
     lambda event: update_display(),
 )
 
+update_linked_account_status()
 refresh_serveroutputfile()
 update_countdowns()
+update_linked_presence()
 root.mainloop()
